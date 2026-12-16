@@ -1363,6 +1363,31 @@ const WHEEL_CFG = {tone:[.6,.32,.42],stat:[.92,.8,.92],cabTone:[1.15,1.0,1.04],r
     const prev = window.__wheelTick; window.__wheelTick = (t) => { if (prev) prev(t); upd2(); }; upd2();
   }
 }
+
+{ // THE TUNNEL MOUTH, finished at run time so its curves stay perfectly smooth: a stone rib around the opening (covering the raw,
+  // faceted edge of the tube) with a fine pale bead, and a flush stone threshold easing from the tunnel floor up to the street
+  const ZC = 5.4, YC = 3.1, RV = 3.37, X0 = 232.6, RIB = .17, DEP = .36;
+  const tex = (hex, k) => { const c = new THREE.Color(hex), d = new Uint8Array([c.r, c.g, c.b].map(v => Math.min(255, Math.round(v * 255 * k))).concat([255]));
+    const t = new THREE.DataTexture(d, 1, 1); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
+  const horse = (ro, ri) => { const sh = new THREE.Shape(); sh.moveTo(ZC - ro, 0); sh.lineTo(ZC - ro, YC); sh.absarc(ZC, YC, ro, Math.PI, 0, true); sh.lineTo(ZC + ro, 0);
+    sh.lineTo(ZC + ri, 0); sh.lineTo(ZC + ri, YC); sh.absarc(ZC, YC, ri, 0, Math.PI, false); sh.lineTo(ZC - ri, 0); sh.closePath(); return sh; };
+  const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0));
+  const grp = new THREE.Group(); grp.name = 'tpl-portal';
+  const add = (geo, hex, k, x) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex(hex, k) })); m.name = 'tpl-portal';
+    m.quaternion.setFromRotationMatrix(basis); m.position.set(x, 0, 0); grp.add(m); return m; };
+  add(new THREE.ExtrudeGeometry(horse(RV + .25, RV - RIB), { depth: DEP, bevelEnabled: false, curveSegments: 128 }), '#dcbfbd', .5, X0);        // the rib (soffit + body)
+  add(new THREE.ShapeGeometry(horse(RV + .25, RV - RIB + .05), 128), '#ead6d1', .5, X0 - DEP - .002);                                         // its face
+  add(new THREE.ExtrudeGeometry(horse(RV + .02, RV - .07), { depth: .5, bevelEnabled: false, curveSegments: 128 }), '#e2cbc6', .5, X0 - DEP + .001);      // a collar hugging the tube wall: hides the raw junction
+  add(new THREE.ShapeGeometry(horse(RV - RIB + .05, RV - RIB - .012), 128), '#f3dcd6', .5, X0 - DEP - .006);                                  // a fine pale bead on the inner edge
+  // threshold: one smooth sheet, tunnel floor -> 9 cm -> street, wider than the opening so no seam shows at the walls
+  const T = [[231.7, .006, RV + .05], [232.35, .095, RV + .05], [232.75, .095, RV + .05], [233.9, .095, 4.4], [234.7, .077, 4.4]], P = [], I = [];   // widens to the full carriageway
+  T.forEach(([x, y, h]) => { P.push(x, y, ZC - h, x, y, ZC + h); });
+  for (let i = 0; i < T.length - 1; i++) { const a = 2 * i; I.push(a, a + 1, a + 3, a, a + 3, a + 2); }
+  const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); tg.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(P.length / 3 * 2).fill(.5), 2)); tg.setIndex(I);
+  const th = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ map: tex('#e3cdc8', .5), side: THREE.DoubleSide })); th.name = 'tpl-portal'; grp.add(th);
+  grp.traverse(o => { if (o.isMesh && window.__eastDress) window.__eastDress(o); });
+  scene.add(grp);
+}
 { // STORY: the Our Story gate's live parts, ported verbatim from V2 (Optimer Bold floating letters, ENTERING, halo, slit glow, inner light strips)
   let FONT = window.__F_OPT;
   const smooth01 = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };

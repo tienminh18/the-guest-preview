@@ -300,7 +300,7 @@ const WD = JSON.parse(document.getElementById('wedding').textContent);
   let paint = null, built = false;
   const build = async () => {
     built = true;
-    try { await Promise.all([document.fonts.load("italic 300 120px CG"), document.fonts.load("300 60px JS"), document.fonts.load("italic 500 120px CG"), document.fonts.load("500 60px JS")]); } catch (e) {}
+    try { await Promise.all([document.fonts.load("italic 300 120px CG"), document.fonts.load("300 60px JS"), document.fonts.load("italic 300 121px CG"), document.fonts.load("300 61px JS")]); } catch (e) {}
     const PX = PORT ? 96 : 136, CW = Math.round(LT * PX), CH = Math.round((X1 - X0) * PX);
     const c = document.createElement('canvas'); c.width = CW; c.height = CH; const g = c.getContext('2d');
     g.textBaseline = 'middle'; g.textAlign = 'center';
@@ -310,22 +310,27 @@ const WD = JSON.parse(document.getElementById('wedding').textContent);
     const free = (r) => r[0] > 6 && r[2] < CW - 6 && r[1] > 6 && r[3] < CH - 6 && !boxes.some(b => r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1]);
     let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
     const put = (txt, font, sizeM, alpha, v, x, rot, track) => {
-      const px = sizeM * PX; g.font = font.replace('#', px.toFixed(0) + 'px'); if ('letterSpacing' in g) g.letterSpacing = (track * px).toFixed(1) + 'px';
-      const w = g.measureText(txt).width + track * px, h = px * 1.05, cx = v * PX, cy = (x - X0) * PX;
+      const px = sizeM * PX; g.font = font.replace('#', px.toFixed(0) + 'px'); const LS = 'letterSpacing' in g; if (LS) g.letterSpacing = (track * px).toFixed(1) + 'px';
+      const manual = !LS && track > 0, sp = track * px, cws = manual ? [...txt].map(ch => g.measureText(ch).width) : null;
+      const w = manual ? cws.reduce((a, b) => a + b, 0) + sp * txt.length : g.measureText(txt).width + track * px, h = px * 1.05, cx = v * PX, cy = (x - X0) * PX;
       const r = rot ? [cx - h / 2 - 8, cy - w / 2 - 8, cx + h / 2 + 8, cy + w / 2 + 8] : [cx - w / 2 - 10, cy - h / 2 - 6, cx + w / 2 + 10, cy + h / 2 + 6];
       if (!free(r)) return false; boxes.push(r);
-      g.save(); g.translate(cx, cy); if (rot) g.rotate(v < LT / 2 ? Math.PI / 2 : -Math.PI / 2); g.fillStyle = `rgba(255,246,236,${alpha})`; g.fillText(txt, track * px / 2, 0); g.restore(); return true;
+      g.save(); g.translate(cx, cy); if (rot) g.rotate(v < LT / 2 ? Math.PI / 2 : -Math.PI / 2); g.fillStyle = g.strokeStyle = `rgba(255,246,236,${alpha})`;
+      if (txt.trim() === '♥') { const q = px * .42; g.beginPath(); g.moveTo(0, q * .95); g.bezierCurveTo(-q * 1.25, q * .1, -q * 1.05, -q * 1.05, 0, -q * .45); g.bezierCurveTo(q * 1.05, -q * 1.05, q * 1.25, q * .1, 0, q * .95); g.closePath(); g.fill(); }
+      else if (manual) { g.lineWidth = px * .022; g.lineJoin = 'round'; g.textAlign = 'left'; let xx = -w / 2 + sp / 2 + track * px / 2; [...txt].forEach((ch, k) => { g.strokeText(ch, xx, 0); g.fillText(ch, xx, 0); xx += cws[k] + sp; }); g.textAlign = 'center'; }
+      else { g.lineWidth = px * .022; g.lineJoin = 'round'; g.strokeText(txt, track * px / 2, 0); g.fillText(txt, track * px / 2, 0); }
+      g.restore(); return true;
     };
     for (const Z of ZONES) {
       const xm = (Z.a + Z.b) / 2;
-      put(Z.hero, "italic 500 # CG", .62, .5, LW + LA / 2, xm, false, 0);                               // the chapter line, across the crown of the vault
+      put(Z.hero, "italic 300 # CG", .62, .5, LW + LA / 2, xm, false, 0);                               // the chapter line, across the crown of the vault
       let n = 0;
       for (const w of Z.words) {
         const caps = w === w.toUpperCase() && /[A-Z]/.test(w);
         for (let tries = 0; tries < 80; tries++) {
           const v = .25 + rnd() * (LT - .5), x = Z.a + .3 + rnd() * (Z.b - Z.a - .6);
           const size = caps ? .26 + rnd() * .2 : .34 + rnd() * .26;
-          if (put(w, caps ? "500 # JS" : "italic 500 # CG", size, caps ? .34 + rnd() * .1 : .38 + rnd() * .12, v, x, (v < LW - .2 || v > LT - LW + .2) && rnd() < .3, caps ? .18 : 0)) { n++; break; }
+          if (put(w, caps ? "300 # JS" : "italic 300 # CG", size, caps ? .34 + rnd() * .1 : .38 + rnd() * .12, v, x, (v < LW - .2 || v > LT - LW + .2) && rnd() < .3, caps ? .18 : 0)) { n++; break; }
         }
       }
     }

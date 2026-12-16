@@ -1485,45 +1485,112 @@ const WHEEL_CFG = {tone:[.6,.32,.42],stat:[.92,.8,.92],cabTone:[1.15,1.0,1.04],r
   };
 }
 
-{ // FX: drifting rose petals along the street, and white doves circling above the Our Story gate
+{ // FX v3: a few pearl-blush rose petals drifting very slowly (soft-focus when close), and a small flock of birds sweeping across once at the gate
   const FXP = new THREE.Vector3(341.1685,0.0000,40.6120), FXH = 30.00;
-  const N = 170, pg = new THREE.CircleGeometry(0.05, 7); pg.scale(1.4, 0.8, 1);
-  const pm = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92, fog: false, toneMapped: false, depthWrite: false });
-  const petals = new THREE.InstancedMesh(pg, pm, N); petals.frustumCulled = false;
-  const PC = ['#f6c6cf', '#fdf2ea', '#eaa6b6', '#f9dccf', '#e9c3e0'].map(c => new THREE.Color(c).multiplyScalar(1.05));
-  const P = []; for (let i = 0; i < N; i++) { P.push({ x: (Math.random() - .5) * 36, y: Math.random() * 11, z: (Math.random() - .5) * 36, ph: Math.random() * 6.28, sp: .25 + Math.random() * .3, rs: .6 + Math.random() * 1.4 }); petals.setColorAt(i, PC[i % PC.length]); }
-  scene.add(petals);
-  const bird = () => { const b = new THREE.Group(), wm = new THREE.MeshBasicMaterial({ color: 0xfbf6f0, side: THREE.DoubleSide, fog: false, toneMapped: false });
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), wm); body.scale.set(1, .8, 2.2); b.add(body);
-    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -.15, 0, 0, .22, .85, 0, 0], 3));
-    const L = new THREE.Mesh(wg, wm), R = new THREE.Mesh(wg, wm); R.scale.x = -1; b.add(L, R); b.userData = { L, R }; return b; };
-  const doves = []; for (let i = 0; i < 6; i++) { const d = bird(); d.scale.setScalar(1.6); d.userData.r = 9 + i * 1.6; d.userData.h = FXH + 3 + (i % 3) * 1.6; d.userData.w = (.22 + .04 * (i % 3)) * (i % 2 ? 1 : -1); d.userData.a = i * 1.1; scene.add(d); doves.push(d); }
-  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), S1 = new THREE.Vector3(1, 1, 1), V = new THREE.Vector3();
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const SUN = new THREE.Vector3(-.62, .47, .62).normalize();
+  /* ---- petals: a tumbling card that draws a rose-petal shape; its edge softens with distance from the focus plane */
+  const N = 66, FOCUS = 9.;
+  const pGeo = new THREE.PlaneGeometry(1, 1);
+  const blurA = new THREE.InstancedBufferAttribute(new Float32Array(N), 1), tintA = new THREE.InstancedBufferAttribute(new Float32Array(N), 1);
+  pGeo.setAttribute('aBlur', blurA); pGeo.setAttribute('aTint', tintA);
+  const petalMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false, uniforms: { uSun: { value: SUN } },
+    vertexShader: `attribute float aBlur, aTint; varying vec2 vUv; varying vec3 vN, vW; varying float vB, vT;
+      void main(){ mat4 m = modelMatrix * instanceMatrix; vec4 w = m * vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(m) * vec3(0., 0., 1.));
+        vUv = uv * 2. - 1.; vB = aBlur; vT = aTint; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform vec3 uSun; varying vec2 vUv; varying vec3 vN, vW; varying float vB, vT;
+      void main(){
+        float k = 1. + vB * .7;                                   // the card is enlarged with blur; the petal stays the same size
+        vec2 p = vUv * k; p.y += .08;
+        vec2 q = p / vec2(.56, .80); q.x *= 1. + .28 * q.y;        // wider toward the tip, narrow at the base
+        float d = length(q) - 1.;
+        d = max(d, -(length(p - vec2(0., .86)) - .13));            // the soft notch of a rose petal
+        float soft = .03 + vB * .6, a = 1. - smoothstep(-soft, soft, d);
+        if (a < .004) discard;
+        vec3 N = normalize(vN) * (gl_FrontFacing ? 1. : -1.), V = normalize(cameraPosition - vW);
+        float base = smoothstep(-.8, .7, p.y);
+        vec3 alb = mix(vec3(.80, .40, .50), vec3(.95, .70, .74), base);
+        alb = mix(alb, vec3(.97, .78, .72), vT * .7);                   // a few warmer, peach-pearl petals
+        float lit = .66 + .28 * max(dot(N, uSun), 0.) + .22 * pow(max(-dot(N, uSun), 0.), 1.5);
+        float pearl = pow(1. - abs(dot(N, V)), 2.);
+        vec3 c = alb * lit + vec3(1., .90, .95) * pearl * .14 + vec3(1., .93, .9) * .07 * (1. - abs(vUv.x * k)) * base;
+        gl_FragColor = vec4(c, a * (.95 - .3 * clamp(vB, 0., 1.)));
+      }` });
+  const petals = new THREE.InstancedMesh(pGeo, petalMat, N); petals.frustumCulled = false; petals.renderOrder = 3; scene.add(petals);
+  const GROUND = .085, P = [];
+  const fwd = new THREE.Vector3();
+  const spawn = (p, cp, anywhere) => { camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
+    const dd = anywhere ? 2 + rnd() * 22 : 12 + rnd() * 14, side = (rnd() - .5) * (4 + dd * .55);
+    p.x = cp.x + fwd.x * dd - fwd.z * side; p.z = cp.z + fwd.z * dd + fwd.x * side;
+    p.y = .8 + rnd() * 5.5; p.vs = .10 + rnd() * .07; p.A = .18 + rnd() * .22; p.f = .55 + rnd() * .45;
+    p.ph = rnd() * 6.28; p.dir = rnd() * 6.28; p.spin = (rnd() - .5) * .5; p.yaw = rnd() * 6.28; p.s = .15 + rnd() * .06; p.age = anywhere ? 9 : 0; };
+  for (let i = 0; i < N; i++) { const p = {}; P.push(p); spawn(p, { x: 262, z: 10 }, true); tintA.setX(i, rnd() < .3 ? 1 : 0); }
+  /* ---- a small flock of birds as dark, simple silhouettes against the sky (unlit), very quick wingbeats */
+  const birdMat = new THREE.MeshBasicMaterial({ color: 0x2c1d38, side: THREE.DoubleSide, fog: false, toneMapped: false });
+  const shapeG = (pts) => { const tri = THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p[0], p[1])), []);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap(p => [p[0], 0, p[1]]), 3)); g.setIndex(tri.flat()); return g; };
+  // body (x across, z forward): slim, pointed head, short notched tail
+  const bodyG = shapeG([[0, .16], [.018, .12], [.028, .05], [.024, -.04], [.014, -.1], [.04, -.17], [.012, -.15], [0, -.13], [-.012, -.15], [-.04, -.17], [-.014, -.1], [-.024, -.04], [-.028, .05], [-.018, .12]]);
+  { const p = bodyG.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, .012 * Math.cos(p.getX(i) / .03 * 1.5)); }
+  // wing: inner arm and a long, swept, pointed hand (a swift / swallow-like crescent)
+  const innerW = shapeG([[0, .05], [.14, .045], [.15, -.02], [.06, -.05], [0, -.045]]);
+  const outerW = shapeG([[0, .045], [.09, .03], [.2, -.03], [.27, -.1], [.17, -.065], [.06, -.03], [0, -.02]]);
+  const makeBird = () => { const g = new THREE.Group(); g.add(new THREE.Mesh(bodyG, birdMat)); const W = [];
+    for (const sx of [1, -1]) { const sh = new THREE.Group(); sh.position.set(sx * .022, .004, .02); sh.scale.x = sx; sh.add(new THREE.Mesh(innerW, birdMat));
+      const hand = new THREE.Group(); hand.position.x = .145; hand.add(new THREE.Mesh(outerW, birdMat)); sh.add(hand); g.add(sh); W.push([sh, hand, sx]); }
+    g.userData.W = W; g.visible = false; scene.add(g); return g; };
+  const NB = 9, flock = [];
+  for (let i = 0; i < NB; i++) { const b = makeBird(); b.userData.o = new THREE.Vector3((rnd() - .5) * 6, (rnd() - .5) * 2.2, (rnd() - .5) * 5 - i * .4);
+    b.userData.ph = rnd(); b.userData.sc = 1.05 + rnd() * .3; b.userData.wob = rnd() * 6.28; flock.push(b); }
+  // the crossing: once, when the ride first nears the gate; it can play again only after scrolling well back
+  const FLY = { on: false, t0: 0, done: false, A: new THREE.Vector3(), B: new THREE.Vector3(), C: new THREE.Vector3() };
+  const SPEED = 16.8, LEN = 110, DUR = LEN / SPEED, right = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+  const bez = (u, o) => o.copy(FLY.A).multiplyScalar((1 - u) * (1 - u)).addScaledVector(FLY.B, 2 * u * (1 - u)).addScaledVector(FLY.C, u * u);
+  const startFly = (t) => { camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize(); right.crossVectors(fwd, up).normalize(); const cp = camera.position;
+    FLY.A.copy(cp).addScaledVector(fwd, 30).addScaledVector(right, -52).addScaledVector(up, 17);      // behind the left roofs
+    FLY.B.copy(cp).addScaledVector(fwd, 18).addScaledVector(up, 21);                                  // sweeps close over the street
+    FLY.C.copy(cp).addScaledVector(fwd, 34).addScaledVector(right, 52).addScaledVector(up, 18.5);
+    FLY.on = true; FLY.t0 = t; FLY.done = true; };
+  window.__fxBird = null;                                            // debug: a number in 0..1 freezes the crossing there
+  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), SV = new THREE.Vector3(), V = new THREE.Vector3();
   let last = null;
   const prev = window.__wheelTick;
   window.__wheelTick = (t) => {
     if (prev) prev(t);
+    if (window.__fxClock != null) t = window.__fxClock;
     const dt = last === null ? 0 : Math.min(.05, t - last); last = t;
-    const cp = camera.position, inStreet = cp.x > 226 && cp.x < 350 && cp.y < 40;
+    const cp = camera.position, inStreet = cp.x > 228 && cp.x < 350 && cp.y < 40;
     petals.visible = inStreet;
     if (inStreet) {
-      for (let i = 0; i < N; i++) { const p = P[i];
-        p.y -= p.sp * dt; p.x += Math.sin(t * .7 + p.ph) * .25 * dt + .18 * dt; p.z += Math.cos(t * .5 + p.ph) * .2 * dt;
-        let rx = p.x, rz = p.z; if (p.y < 0) { p.y = 11; p.x = (Math.random() - .5) * 36; p.z = (Math.random() - .5) * 36; }
-        if (p.x > 18) p.x -= 36; if (p.x < -18) p.x += 36; if (p.z > 18) p.z -= 36; if (p.z < -18) p.z += 36;
-        { const dd = Math.hypot(p.x, p.z); if (dd < 3.5) { const k = 3.5 / Math.max(dd, .01); p.x *= k; p.z *= k; } }
-        V.set(cp.x + p.x, p.y + Math.max(0, cp.y - 3), cp.z + p.z);
-        E.set(t * p.rs + p.ph, t * p.rs * .7, p.ph); Q.setFromEuler(E); M4.compose(V, Q, S1); petals.setMatrixAt(i, M4); }
-      petals.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < N; i++) { const p = P[i]; p.age += dt;
+        p.y -= p.vs * (.8 + .4 * Math.abs(Math.cos(t * p.f + p.ph))) * dt;
+        const sw = Math.cos(t * p.f + p.ph) * p.A * p.f;
+        p.x += (-.05 + Math.cos(p.dir) * sw) * dt; p.z += (-.02 + Math.sin(p.dir) * sw) * dt; p.yaw += p.spin * dt;
+        V.set(p.x - cp.x, 0, p.z - cp.z); camera.getWorldDirection(fwd); const ahead = V.x * fwd.x + V.z * fwd.z;
+        if (p.y < GROUND + .05 || ahead < -2 || V.length() > 30) spawn(p, cp, p.first === undefined ? (p.first = 1) : false);
+        const dist = Math.hypot(p.x - cp.x, p.y - cp.y, p.z - cp.z);
+        const blur = Math.min(.75, Math.abs(dist - FOCUS) / FOCUS * (dist < FOCUS ? 1.6 : .45));
+        const fade = Math.min(1, p.age / 1.0) * Math.min(1, (p.y - GROUND) / .8) * Math.min(1, dist / 1.2);
+        blurA.setX(i, blur);
+        const rock = Math.sin(t * p.f + p.ph) * .75;
+        E.set(rock * Math.cos(p.dir) * 1.1, rock * Math.sin(p.dir) * 1.1, p.yaw, 'XYZ'); Q.setFromEuler(E); Q.premultiply(camera.quaternion);
+        SV.setScalar(p.s * (1 + blur * .7) * Math.max(.001, fade)); V.set(p.x, p.y, p.z); M4.compose(V, Q, SV); petals.setMatrixAt(i, M4); }
+      petals.instanceMatrix.needsUpdate = true; blurA.needsUpdate = true;
     }
-    const dg = cp.distanceTo(FXP), showD = dg < 260;
-    doves.forEach((d, i) => { d.visible = showD; if (!showD) return; const u = d.userData; u.a += u.w * dt;
-      d.position.set(FXP.x + Math.cos(u.a) * u.r, u.h + Math.sin(t * .6 + i) * .6, FXP.z + Math.sin(u.a) * u.r);
-      d.rotation.y = -u.a + (u.w > 0 ? 0 : Math.PI); const fl = Math.sin(t * 9 + i * 1.7) * .7;
-      u.L.rotation.z = fl; u.R.rotation.z = -fl; });
+    // doves
+    if (!FLY.done && cp.x > 296 && cp.x < 345 && cp.y < 20) startFly(t);          // once per visit, as the ride arrives at the gate
+    let u = window.__fxBird != null ? window.__fxBird : (FLY.on ? (t - FLY.t0) / DUR : 2);
+    if (window.__fxBird != null) startFly(t);
+    flock.forEach((b, i) => { const ud = b.userData; const uu = u - i * .004;
+      b.visible = uu > 0 && uu < 1; if (!b.visible) return;
+      bez(uu, V); bez(Math.min(1, uu + .004), tmp); tmp2.copy(tmp).sub(V).normalize();
+      V.add(ud.o); V.y += Math.sin(t * 2.3 + ud.wob) * .25;
+      b.position.copy(V); b.rotation.set(-Math.asin(tmp2.y), Math.atan2(tmp2.x, tmp2.z), .18 * Math.sin(t * 1.7 + ud.wob), 'YXZ'); b.scale.setScalar(ud.sc);
+      const p = (t * 6 + ud.ph) * Math.PI * 2, glide = Math.sin(t * .9 + ud.wob) > .75;                   // ~6 beats per second, the odd short glide
+      const sh = glide ? .05 : .55 * Math.sin(p), hd = glide ? -.04 : .45 * Math.sin(p - .9);
+      ud.W.forEach(([s_, h_, sx]) => { s_.rotation.z = sh * sx; h_.rotation.z = hd * sx; }); });
   };
 }
-
 window.__BR_R = 8; window.__BR_N = 10;
 { // Paris stone bridge: modelled and light-baked offline (same sunset sky as the houses), crossing from the tunnel roof out of frame
   const tint = () => { const tm = scene.getObjectByName('tunnel'); if (!tm) return setTimeout(tint, 200);

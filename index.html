@@ -1485,20 +1485,89 @@ const WHEEL_CFG = {tone:[.6,.32,.42],stat:[.92,.8,.92],cabTone:[1.15,1.0,1.04],r
   };
 }
 
-{ // FX: drifting rose petals along the street, and white doves circling above the Our Story gate
+{ // FX v2: rose petals that flutter down and settle on the cobbles, and a small flock of doves gliding over the Our Story gate
   const FXP = new THREE.Vector3(341.1685,0.0000,40.6120), FXH = 30.00;
-  const N = 170, pg = new THREE.CircleGeometry(0.05, 7); pg.scale(1.4, 0.8, 1);
-  const pm = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92, fog: false, toneMapped: false, depthWrite: false });
-  const petals = new THREE.InstancedMesh(pg, pm, N); petals.frustumCulled = false;
-  const PC = ['#f6c6cf', '#fdf2ea', '#eaa6b6', '#f9dccf', '#e9c3e0'].map(c => new THREE.Color(c).multiplyScalar(1.05));
-  const P = []; for (let i = 0; i < N; i++) { P.push({ x: (Math.random() - .5) * 36, y: Math.random() * 11, z: (Math.random() - .5) * 36, ph: Math.random() * 6.28, sp: .25 + Math.random() * .3, rs: .6 + Math.random() * 1.4 }); petals.setColorAt(i, PC[i % PC.length]); }
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const SUN = new THREE.Vector3(-.62, .47, .62).normalize();
+  /* ---- one rose petal: rounded, slightly heart-shaped, cupped across and curled along its length (~6 cm) */
+  const petalGeo = (() => {
+    const NU = 7, NV = 6, pos = [], col = [], idx = [];
+    for (let j = 0; j <= NV; j++) { const t = j / NV;                       // base (t=0) to tip
+      const w = .034 * Math.pow(Math.sin(Math.PI * (.12 + .88 * t)), .7) * (1 - .1 * t) + .004;
+      for (let i = 0; i <= NU; i++) { const u = i / NU * 2 - 1;
+        const notch = t > .9 ? .006 * (1 - Math.abs(u)) * (t - .9) / .1 : 0;
+        const y = .062 * t - notch, x = u * w;
+        const z = .010 * u * u + .014 * t * t;                              // cup + curl
+        pos.push(x, y - .028, z); col.push(t, Math.abs(u), 0); } }
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + NU + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx); g.computeVertexNormals(); return g; })();
+  const N = 220;
+  const petalMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    uniforms: { uSun: { value: SUN } },
+    vertexShader: `attribute vec3 aT; attribute float aFade; attribute vec3 aCol; varying vec3 vN, vW, vC; varying float vT, vA;
+      void main(){ mat4 m = modelMatrix * instanceMatrix; vec4 w = m * vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(m) * normal);
+        vC = aCol; vT = aT.x; vA = aFade; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform vec3 uSun; varying vec3 vN, vW, vC; varying float vT, vA;
+      void main(){ vec3 N = normalize(vN) * (gl_FrontFacing ? 1. : -1.), V = normalize(cameraPosition - vW);
+        vec3 alb = mix(vC * vec3(.93, .80, .84), vC, smoothstep(0., .55, vT));          // deeper blush at the base
+        float d = dot(N, uSun), lit = .56 + .34 * max(d, 0.), back = pow(max(-d, 0.), 1.5) * .3;   // soft key + light through the petal
+        float rim = pow(1. - abs(dot(N, V)), 3.) * .18;
+        vec3 c = alb * (lit + back) * vec3(1.03, .98, .97) + rim;
+        float dist = length(cameraPosition - vW), a = vA * smoothstep(.9, 2.2, dist) * (1. - smoothstep(26., 34., dist));
+        gl_FragColor = vec4(c, a * .96); }` });
+  const petals = new THREE.InstancedMesh(petalGeo, petalMat, N); petals.frustumCulled = false; petals.renderOrder = 3;
+  const fadeA = new THREE.InstancedBufferAttribute(new Float32Array(N), 1), colA = new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3);
+  petalGeo.setAttribute('aFade', fadeA); petalGeo.setAttribute('aCol', colA);
+  const PC = ['#f3c2ca', '#f7d8da', '#eaaebb', '#f8e6e2', '#f0bcc2', '#f5cfcf'].map(c => new THREE.Color(c));
+  const BOX = 13, GROUND = .085, P = [];
+  const spawn = (p, cp, anywhere) => { p.x = cp.x + (rnd() - .3) * 2 * BOX; p.z = cp.z + (rnd() - .5) * 2 * BOX;
+    p.y = anywhere ? GROUND + rnd() * 6.5 : 4.5 + rnd() * 2.5; p.state = 0; p.rest = 0; p.vs = .32 + rnd() * .22; p.A = .12 + rnd() * .26; p.f = 1.6 + rnd() * 2.4;
+    p.ph = rnd() * 6.28; p.dir = rnd() * 6.28; p.spin = (rnd() - .5) * 1.4; p.tumble = rnd() < .28 ? (rnd() < .5 ? -1 : 1) * (2 + rnd() * 3) : 0; p.s = 2.3 + rnd() * 1.0; p.yaw = rnd() * 6.28; };
+  for (let i = 0; i < N; i++) { const p = {}; P.push(p); spawn(p, { x: 260, z: 10 }, true); const c = PC[i % PC.length]; colA.setXYZ(i, c.r, c.g, c.b); }
   scene.add(petals);
-  const bird = () => { const b = new THREE.Group(), wm = new THREE.MeshBasicMaterial({ color: 0xfbf6f0, side: THREE.DoubleSide, fog: false, toneMapped: false });
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), wm); body.scale.set(1, .8, 2.2); b.add(body);
-    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -.15, 0, 0, .22, .85, 0, 0], 3));
-    const L = new THREE.Mesh(wg, wm), R = new THREE.Mesh(wg, wm); R.scale.x = -1; b.add(L, R); b.userData = { L, R }; return b; };
-  const doves = []; for (let i = 0; i < 6; i++) { const d = bird(); d.scale.setScalar(1.6); d.userData.r = 9 + i * 1.6; d.userData.h = FXH + 3 + (i % 3) * 1.6; d.userData.w = (.22 + .04 * (i % 3)) * (i % 2 ? 1 : -1); d.userData.a = i * 1.1; scene.add(d); doves.push(d); }
-  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), S1 = new THREE.Vector3(1, 1, 1), V = new THREE.Vector3();
+  /* ---- doves: body, head, fanned tail, two-segment wings with fingered primaries */
+  const birdMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { uSun: { value: SUN } },
+    vertexShader: `varying vec3 vN, vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform vec3 uSun; varying vec3 vN, vW;
+      void main(){ vec3 N = normalize(vN) * (gl_FrontFacing ? 1. : -1.);
+        vec3 alb = vec3(.95, .93, .92);
+        vec3 amb = mix(vec3(.50, .45, .60), vec3(.74, .70, .80), N.y * .5 + .5);
+        vec3 c = alb * (amb + vec3(1., .80, .68) * max(dot(N, uSun), 0.) * .55);
+        float d = length(cameraPosition - vW); c = mix(c, vec3(.46, .42, .60), smoothstep(30., 160., d) * .55);
+        gl_FragColor = vec4(c, 1.); }` });
+  const poly = (pts) => { const g = new THREE.BufferGeometry(), p = []; for (let i = 1; i < pts.length - 1; i++) p.push(...pts[0], ...pts[i], ...pts[i + 1]);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); return g; };
+  const fan = (c, pts) => {        // planar outline in x/z (with a little camber in y), triangulated properly
+    const ring = pts.slice(); const a = ring[0], b = ring[ring.length - 1]; if (Math.hypot(a[0] - b[0], a[2] - b[2]) < 1e-6) ring.pop();
+    const tri = THREE.ShapeUtils.triangulateShape(ring.map(p => new THREE.Vector2(p[0], p[2])), []);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ring.flat(), 3)); g.setIndex(tri.flat()); g.computeVertexNormals(); return g; };
+  const camber = (x, z, z0, z1) => [x, .012 * Math.sin(Math.PI * Math.min(1, Math.max(0, (z - z1) / (z0 - z1)))), z];
+  const innerPts = [], outerPts = [];
+  for (let i = 0; i <= 8; i++) { const x = .18 * i / 8; innerPts.push(camber(x, .07 - .012 * (i / 8) ** 2 + .006 * Math.sin(Math.PI * i / 8), .075, -.09)); }
+  for (let i = 8; i >= 0; i--) { const x = .18 * i / 8; const sc = .007 * Math.abs(Math.sin(i / 8 * Math.PI * 3)); innerPts.push(camber(x, -.075 + .03 * (x / .18) ** 2 - sc, .075, -.09)); }
+  const innerG = fan([.09, .014, -.005], innerPts);
+  // outer hand: curved leading edge to the tip, then five fingered primaries back to the wrist
+  for (let i = 0; i <= 8; i++) { const u = i / 8; outerPts.push([-.014 + .249 * u, .004 * Math.sin(Math.PI * u), .058 - .085 * u * u]); }
+  const F = [[.235, -.027], [.205, -.058], [.19, -.05], [.17, -.077], [.152, -.068], [.13, -.09], [.112, -.08], [.088, -.098], [.06, -.085], [.03, -.092], [-.014, -.062]];
+  F.forEach(([x, z]) => outerPts.push([x, 0, z]));
+  const outerG = fan([.07, .01, -.02], outerPts);
+  const tailG = (() => { const p = []; for (let i = 0; i <= 12; i++) { const a = -.55 + 1.1 * i / 12; p.push([Math.sin(a) * .16, .004, -.13 - Math.cos(a) * .16 + .006 * Math.abs(Math.sin(i * 1.6))]); } p.push([-.025, .008, -.11], [.025, .008, -.11]); return fan(null, p); })();
+  const bodyG = new THREE.SphereGeometry(1, 14, 10); bodyG.scale(.062, .058, .16);
+  const headG = new THREE.SphereGeometry(.043, 12, 8), beakG = new THREE.ConeGeometry(.011, .035, 6); beakG.rotateX(Math.PI / 2);
+  const beakM = new THREE.MeshBasicMaterial({ color: 0xc9a3a0, fog: false, toneMapped: false });
+  const dove = () => { const b = new THREE.Group();
+    b.add(new THREE.Mesh(bodyG, birdMat)); const h = new THREE.Mesh(headG, birdMat); h.position.set(0, .045, .15); b.add(h);
+    const bk = new THREE.Mesh(beakG, beakM); bk.position.set(0, .04, .2); b.add(bk); const tl = new THREE.Mesh(tailG, birdMat); tl.position.y = .01; b.add(tl);
+    const wing = (sx) => { const sh = new THREE.Group(); sh.position.set(sx * .045, .025, .03); sh.scale.x = sx;
+      sh.add(new THREE.Mesh(innerG, birdMat)); const wr = new THREE.Group(); wr.position.x = .18; wr.add(new THREE.Mesh(outerG, birdMat)); sh.add(wr); b.add(sh); return [sh, wr]; };
+    const [sL, wL] = wing(1), [sR, wR] = wing(-1); b.userData = { sL, wL, sR, wR }; b.scale.setScalar(1.55); return b; };
+  const doves = [];
+  for (let i = 0; i < 7; i++) { const d = dove(); const u = d.userData;
+    u.s = rnd() * 6.28; u.v = (.07 + rnd() * .03) * (i % 3 ? 1 : 1); u.R = 11 + rnd() * 7; u.e = .55 + rnd() * .3; u.h = FXH - 4 + rnd() * 7; u.ph = rnd() * 6.28;
+    u.cyc = 2.8 + rnd() * 1.6; u.flapT = rnd() * 3; scene.add(d); doves.push(d); }
+  window.__doves = doves;
+  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), SV = new THREE.Vector3(), V = new THREE.Vector3(), V2 = new THREE.Vector3();
   let last = null;
   const prev = window.__wheelTick;
   window.__wheelTick = (t) => {
@@ -1507,23 +1576,37 @@ const WHEEL_CFG = {tone:[.6,.32,.42],stat:[.92,.8,.92],cabTone:[1.15,1.0,1.04],r
     const cp = camera.position, inStreet = cp.x > 226 && cp.x < 350 && cp.y < 40;
     petals.visible = inStreet;
     if (inStreet) {
+      const wx = -.22, wz = -.07;                                        // a light breeze down the street, toward the guest
       for (let i = 0; i < N; i++) { const p = P[i];
-        p.y -= p.sp * dt; p.x += Math.sin(t * .7 + p.ph) * .25 * dt + .18 * dt; p.z += Math.cos(t * .5 + p.ph) * .2 * dt;
-        let rx = p.x, rz = p.z; if (p.y < 0) { p.y = 11; p.x = (Math.random() - .5) * 36; p.z = (Math.random() - .5) * 36; }
-        if (p.x > 18) p.x -= 36; if (p.x < -18) p.x += 36; if (p.z > 18) p.z -= 36; if (p.z < -18) p.z += 36;
-        { const dd = Math.hypot(p.x, p.z); if (dd < 3.5) { const k = 3.5 / Math.max(dd, .01); p.x *= k; p.z *= k; } }
-        V.set(cp.x + p.x, p.y + Math.max(0, cp.y - 3), cp.z + p.z);
-        E.set(t * p.rs + p.ph, t * p.rs * .7, p.ph); Q.setFromEuler(E); M4.compose(V, Q, S1); petals.setMatrixAt(i, M4); }
-      petals.instanceMatrix.needsUpdate = true;
+        if (p.state === 0) {                                             // falling: a slow side-to-side flutter
+          p.y -= p.vs * (.75 + .45 * Math.abs(Math.cos(t * p.f + p.ph))) * dt;
+          const sw = Math.cos(t * p.f + p.ph) * p.A * p.f * .5;
+          p.x += (wx + Math.cos(p.dir) * sw) * dt; p.z += (wz + Math.sin(p.dir) * sw) * dt; p.yaw += p.spin * dt;
+          if (p.y <= GROUND) { p.y = GROUND; p.state = 1; p.rest = 0; p.flatYaw = p.yaw; p.flip = rnd() < .5 ? 0 : Math.PI; }
+        } else { p.rest += dt; }
+        const fade = p.state === 0 ? Math.min(1, (7.2 - p.y) / 1.2) : 1 - Math.max(0, (p.rest - 5) / 2);
+        if (fade <= 0 || Math.abs(p.x - cp.x) > BOX * 1.4 || Math.abs(p.z - cp.z) > BOX * 1.4) spawn(p, cp, false);
+        fadeA.setX(i, Math.max(0, Math.min(1, fade)));
+        if (p.state === 0) { const rock = Math.sin(t * p.f + p.ph) * .9;
+          E.set(1.1 + rock * Math.cos(p.dir) + (p.tumble ? t * p.tumble : 0), p.yaw, rock * Math.sin(p.dir), 'YXZ'); }
+        else E.set(-Math.PI / 2 + p.flip + .12 * Math.sin(p.ph), p.flatYaw, .1 * Math.cos(p.ph), 'YXZ');
+        Q.setFromEuler(E); V.set(p.x, p.y + (p.state ? .006 : 0), p.z); SV.setScalar(p.s); M4.compose(V, Q, SV); petals.setMatrixAt(i, M4); }
+      petals.instanceMatrix.needsUpdate = true; fadeA.needsUpdate = true;
     }
-    const dg = cp.distanceTo(FXP), showD = dg < 260;
-    doves.forEach((d, i) => { d.visible = showD; if (!showD) return; const u = d.userData; u.a += u.w * dt;
-      d.position.set(FXP.x + Math.cos(u.a) * u.r, u.h + Math.sin(t * .6 + i) * .6, FXP.z + Math.sin(u.a) * u.r);
-      d.rotation.y = -u.a + (u.w > 0 ? 0 : Math.PI); const fl = Math.sin(t * 9 + i * 1.7) * .7;
-      u.L.rotation.z = fl; u.R.rotation.z = -fl; });
+    const showD = cp.distanceTo(FXP) < 260;
+    doves.forEach((d, i) => { d.visible = showD; if (!showD) return; const u = d.userData;
+      if (!window.__fxPause) u.s += u.v * dt;
+      const path = (s, o) => o.set(FXP.x + Math.cos(s) * u.R + Math.cos(2 * s + u.ph) * 2.2, u.h + Math.sin(3 * s + u.ph) * 1.3, FXP.z + Math.sin(s) * u.R * u.e + Math.sin(2 * s + u.ph) * 1.6);
+      path(u.s, V); path(u.s + .02, V2); d.position.copy(V);
+      const fw = V2.sub(V).normalize(); const yaw = Math.atan2(fw.x, fw.z), pitch = -Math.asin(Math.max(-1, Math.min(1, fw.y)));
+      const ahead = path(u.s + .25, new THREE.Vector3()).sub(V); const turn = Math.atan2(ahead.x, ahead.z) - yaw; const bank = -Math.max(-.6, Math.min(.6, Math.atan2(Math.sin(turn), Math.cos(turn)) * 1.6));
+      d.rotation.set(pitch * .7, yaw, bank, 'YXZ');
+      u.flapT = (u.flapT + dt) % u.cyc; const flapping = u.flapT < u.cyc * .55, ft = t * 8.5 + i * 1.9;
+      const down = Math.sin(ft), shoulder = flapping ? .15 + .75 * (down > 0 ? down : down * .7) : .12 + .04 * Math.sin(t * 2 + i);
+      const wrist = flapping ? -.25 * Math.cos(ft) - .1 : .05;
+      u.sL.rotation.z = shoulder; u.sR.rotation.z = -shoulder; u.wL.rotation.z = wrist; u.wR.rotation.z = -wrist; });
   };
 }
-
 window.__BR_R = 8; window.__BR_N = 10;
 { // Paris stone bridge: modelled and light-baked offline (same sunset sky as the houses), crossing from the tunnel roof out of frame
   const tint = () => { const tm = scene.getObjectByName('tunnel'); if (!tm) return setTimeout(tint, 200);
